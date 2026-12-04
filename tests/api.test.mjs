@@ -3,10 +3,16 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import http from 'node:http';
+import {readFileSync, mkdtempSync, rmSync} from 'node:fs';
+import path from 'node:path';
+
+// Providers inject hosted runtime variables at build time too.
+const testEnv = { ...process.env };
+for (const key of ['RENDER','RENDER_EXTERNAL_URL','FIELDWORK_HOSTED','FIELDWORK_PUBLIC_ORIGIN','FIELDWORK_INVITE_CODE']) delete testEnv[key];
 
 test('local API persists profile, notes, manual jobs, source controls and protects private routes', async () => {
   const port=32000+Math.floor(Math.random()*10000);
-  const child=spawn(process.execPath,['src/server.mjs'],{cwd:new URL('..',import.meta.url),env:{...process.env,PORT:String(port),FIELDWORK_DB:':memory:'},stdio:['ignore','pipe','pipe']});
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:new URL('..',import.meta.url),env:{...testEnv,PORT:String(port),FIELDWORK_DB:':memory:'},stdio:['ignore','pipe','pipe']});
   const timeout=setTimeout(()=>child.kill(),20000);timeout.unref();
   try {
     await new Promise((resolve,reject)=>{child.stdout.on('data',b=>{if(b.toString().includes('ready'))resolve();});child.once('error',reject);child.once('exit',code=>reject(new Error(`Server exited: ${code}`)));});
@@ -23,7 +29,7 @@ test('local API persists profile, notes, manual jobs, source controls and protec
     const first={email:'first@example.com',password:'First-Password-123'};
     assert.equal((await request('/api/register','POST',first)).status,200);
     assert.equal((await request('/api/board-search','POST',{boardUrl:'https://www.linkedin.com/jobs/search/'})).status,400);
-    let result=await request('/api/state?mode=demo');assert.equal(result.data.jobs.length,12);
+    let result=await request('/api/state?mode=demo');assert.equal(result.data.jobs.length,0);
     const p={...result.data.profile,name:'Test Researcher',visa:'F-1',skills:['Python','PIV'],projects:'PIV research'};
     assert.equal((await request('/api/profile','PUT',p)).status,200);
     result=await request('/api/state');assert.equal(result.data.profile.name,'Test Researcher');assert.equal(result.data.jobs.length,0);
@@ -33,11 +39,12 @@ test('local API persists profile, notes, manual jobs, source controls and protec
     assert.ok(!JSON.stringify((await request('/api/state')).data).includes('test-secret'));
     await request('/api/discovery','DELETE');
     for(const source of result.data.sources)await request(`/api/sources/${source.id}`,'PATCH',{enabled:false});
-    await request('/api/activity/demo-1','PUT',{status:'applied',notes:'Contact mentor on Friday'});
-    result=await request('/api/state?mode=demo');assert.equal(result.data.jobs[0].notes,'Contact mentor on Friday');
     const manual={title:'Summer PIV Intern',company:'Research Group',organization:'Academia',kind:'internship',url:'https://example.org/job',description:'PIV research. F-1 students with CPT are eligible.',year:2027,season:'Summer'};
     assert.equal((await request('/api/jobs','POST',manual)).status,201);
     result=await request('/api/state');assert.equal(result.data.jobs.length,1);assert.equal(result.data.jobs[0].eligibility.status,'explicit');
+    const firstJob = result.data.jobs[0].id;
+    assert.equal((await request(`/api/activity/${firstJob}`,'PUT',{status:'applied',notes:'Contact mentor on Friday'})).status,200);
+    assert.equal((await request('/api/state')).data.jobs[0].notes,'Contact mentor on Friday');
     const add=await request('/api/sources','POST',{provider:'greenhouse',company:'Test Company',organization:'Industry',slug:'test-company'});assert.equal(add.status,201);
     assert.equal((await request(`/api/sources/${add.data.id}`,'PATCH',{enabled:false})).data.enabled,false);
     assert.equal((await request(`/api/sources/${add.data.id}`,'DELETE')).status,200);
@@ -65,8 +72,85 @@ test('local API persists profile, notes, manual jobs, source controls and protec
     result=await request('/api/state');
     assert.ok(result.data.discovery.terms.includes('robotics perception engineer'));
     assert.ok(!result.data.discovery.terms.some(term=>term.includes('particle image velocimetry')));
-    assert.equal((await request('/api/state?mode=demo')).data.jobs[0].notes,'');
+    assert.equal((await request(`/api/activity/${firstJob}`,'PUT',{status:'saved',notes:''})).status,404);
     assert.equal((await request('/api/login','POST',first)).status,200);
     assert.equal((await request('/api/state')).data.profile.name,'Test Researcher');
   } finally {clearTimeout(timeout);child.kill();await once(child,'exit');}
+});
+
+
+test('hosted accounts require invitations, keep CV profiles private, and survive restart', async () => {
+  const dir = mkdtempSync(path.resolve('.test-workspace-hosted-'));
+  const publicUrl = 'https://fieldwork.example.org';
+  const inviteCode = 'local-qa-invite-code';
+  const env = {...testEnv,PORT:'0',FIELDWORK_HOSTED:'true',FIELDWORK_DB:path.join(dir,'fieldwork.sqlite'),FIELDWORK_PUBLIC_ORIGIN:publicUrl,FIELDWORK_INVITE_CODE:inviteCode};
+  const start = async () => {
+    const child = spawn(process.execPath, ['--import','./tests/fixtures/capture-listening-port.mjs','src/server.mjs'], { cwd:new URL('..',import.meta.url),env,stdio:['ignore','pipe','pipe'] });
+    const port = await new Promise((resolve,reject) => {
+      let output = '';
+      child.stdout.on('data', chunk => {
+        output += chunk.toString();
+        const match = /TEST_PORT=(\d+)/.exec(output);
+        if (match) resolve(Number(match[1]));
+      });
+      child.once('error', reject);
+      child.once('exit', code => reject(new Error(`Hosted server exited: ${code}`)));
+    });
+    return {child,port};
+  };
+  let running;
+  async function stop() {
+    if (!running) return;
+    const exited = once(running.child,'exit');
+    running.child.kill();
+    await exited;
+    running = undefined;
+  }
+  let cookie = '';
+  function request(route, {method='GET', origin=publicUrl, body, filename}={}) {
+    return new Promise((resolve,reject) => {
+      const headers = { Host: 'fieldwork.example.org', Origin: origin, Cookie: cookie, 'Content-Type': 'application/json' };
+      if (filename) headers['X-Filename'] = filename;
+      const req = http.request({host:'127.0.0.1',port:running.port,path:route,headers,method}, res => {
+        const parts = [];
+        res.on('data', data => parts.push(data));
+        res.on('end', () => resolve({status:res.statusCode,headers:res.headers,data:JSON.parse(Buffer.concat(parts).toString())}));
+      });
+      req.on('error',reject);
+      req.end(Buffer.isBuffer(body) ? body : body === undefined ? undefined : JSON.stringify(body));
+    });
+  }
+  try {
+    running = await start();
+    assert.equal((await request('/healthz')).status,200);
+    assert.equal((await request('/api/session')).data.inviteRequired,true);
+    const first = { email:'hosted@example.org',password:'Passphrase-for-first-account' };
+    assert.equal((await request('/api/register',{method:'POST',body:first})).status,403);
+    assert.equal((await request('/api/register',{method:'POST',origin:'https://example.net',body:{...first,inviteCode}})).status,403);
+    const registered = await request('/api/register',{method:'POST',body:{...first,inviteCode}});
+    assert.equal(registered.status,200);
+    assert.match(registered.headers['set-cookie'][0], /HttpOnly.*SameSite=Strict.*Secure/);
+    cookie = registered.headers['set-cookie'][0].split(';')[0];
+    await request('/api/schedule',{method:'PUT',body:{enabled:false,intervalHours:24}});
+    for (const ext of ['pdf','docx']) {
+      const body = readFileSync(new URL(`fixtures/cv.${ext}`,import.meta.url));
+      const extracted = await request('/api/extract',{method:'POST',filename:`cv.${ext}`,body});
+      assert.equal(extracted.status,200);
+      assert.ok(extracted.data.suggestions.skills.includes('MATLAB'));
+    }
+    const state = (await request('/api/state')).data;
+    assert.equal((await request('/api/profile',{method:'PUT',body:{...state.profile,name:'Hosted user',skills:['MATLAB']}})).status,200);
+    await stop();
+    running = await start();
+    assert.equal((await request('/api/state')).data.profile.name,'Hosted user');
+    const other = await request('/api/register',{method:'POST',body:{email:'second@example.org',password:'Passphrase-for-second-account',inviteCode}});
+    assert.equal(other.status,200);
+    cookie = other.headers['set-cookie'][0].split(';')[0];
+    const secondWorkspace = (await request('/api/state?mode=demo')).data;
+    assert.equal(secondWorkspace.profile.name,'');
+    assert.deepEqual(secondWorkspace.jobs,[]);
+  } finally {
+    await stop();
+    rmSync(dir,{recursive:true,force:true});
+  }
 });

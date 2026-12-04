@@ -5,15 +5,18 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { openStore } from './store.mjs';
 import { AREAS, SKILLS, matchJob, eligibilityFor, suggestProfile, tagsFor } from './matching.mjs';
-import { ORGANIZATIONS } from './demo.mjs';
+import { ORGANIZATIONS } from './organizations.mjs';
 import { refreshAll, validateSource, safeURL, careerBoardFromUrl, searchCareerBoard } from './sources.mjs';
 import { ADZUNA_ID, installStarterBoards, publicDiscovery, searchSource } from './discovery.mjs';
-import { extractDocument } from './documents.mjs';
+import { extractUpload } from './documents.mjs';
+import { hostingConfig } from './hosting.mjs';
 import { accountsFor } from './accounts.mjs';
+const hosting = hostingConfig();
+if (hosting.hosted) process.umask(0o077);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const baseStore = openStore(undefined, { starterProfile: false });
 installStarterBoards(baseStore);
-const accounts = accountsFor(baseStore);
+const accounts = accountsFor(baseStore, hosting);
 const port = Number(process.env.PORT || 3000);
 const refreshingStores = new Set();
 const statuses = ['new','saved','applied','interview','offer','rejected','dismissed'];
@@ -25,25 +28,50 @@ async function body(req, raw=false) {
   try{return JSON.parse(bytes.toString('utf8')||'{}');}catch{throw new Error('Invalid JSON request.');}
 }
 async function refresh(store){
-  if(refreshingStores.has(store)) return null;
+  if(refreshingStores.has(store) || (hosting.hosted && refreshingStores.size >= 3)) return null;
   refreshingStores.add(store);
   try { return await refreshAll(store); }
   finally { refreshingStores.delete(store); }
 }
-function state(store, demo=false){
-  const profile=store.setting('profile',{});
-  return {profile, jobs:store.jobs(demo).map(j=>({...j,match:matchJob(j,profile),eligibility:j.provider==='adzuna'?{status:'review',evidence:profile.visa==='F-1'?eligibilityFor(j.description):{status:'review',evidence:eligibilityFor(j.description).evidence,note:'Check the posting for work authorization and access requirements.'}.evidence,note:'Adzuna supplies a short excerpt. Read the full posting to verify work authorization and other requirements.'}:profile.visa==='F-1'?eligibilityFor(j.description):{status:'review',evidence:eligibilityFor(j.description).evidence,note:'Check the posting for work authorization and access requirements.'}})), sources:store.sources(),discovery:publicDiscovery(store),runs:store.runs(),schedule:store.setting('schedule',{}),refreshing:refreshingStores.has(store),areas:Object.keys(AREAS),skills:SKILLS,organizations:ORGANIZATIONS,mode:demo?'demo':'live'};
+function state(store) {
+  const profile = store.setting('profile', {});
+  const jobs = store.jobs().map(job => {
+    const evidence = eligibilityFor(job.description);
+    const eligibility = job.provider === 'adzuna'
+      ? { status: 'review', evidence: evidence.evidence, note: 'Read the full posting to verify work authorization.' }
+      : profile.visa === 'F-1'
+        ? evidence
+        : { status: 'review', evidence: evidence.evidence, note: 'Check the posting for work authorization and access requirements.' };
+    return { ...job, match: matchJob(job, profile), eligibility };
+  });
+  return {
+    profile, jobs, sources: store.sources(), discovery: publicDiscovery(store), runs: store.runs(),
+    schedule: store.setting('schedule', {}), refreshing: refreshingStores.has(store),
+    areas: Object.keys(AREAS), skills: SKILLS, organizations: ORGANIZATIONS
+  };
 }
 const files = {'/':'index.html','/app.js':'app.js','/styles.css':'styles.css','/icon.svg':'icon.svg'};
 const server=http.createServer(async(req,res)=>{
   try{
-    const host=req.headers.host||'';
-    if(!/^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host))return send(res,403,{error:'This private app accepts local connections only.'});
-    const url=new URL(req.url,`http://${host}`);
-    if(!['GET','HEAD'].includes(req.method)&&req.headers.origin&&req.headers.origin!==`http://${host}`)return send(res,403,{error:'Cross-origin writes are not allowed.'});
+    if (req.method === 'GET' && req.url === '/healthz') {
+      baseStore.db.prepare('SELECT 1').get();
+      return send(res, 200, { ok: true });
+    }
+    const host = req.headers.host || '';
+    const allowedHost = hosting.hosted
+      ? host === hosting.origin.host
+      : /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+    if (!allowedHost) return send(res,403,{error:'This address does not match the configured FieldWork host.'});
+    const origin = hosting.hosted ? hosting.origin.origin : `http://${host}`;
+    const url = new URL(req.url, origin);
+    const mutating = !['GET','HEAD'].includes(req.method);
+    if (mutating && (hosting.hosted || req.headers.origin) && req.headers.origin !== origin) {
+      return send(res,403,{error:'Open FieldWork from its configured address and try again.'});
+    }
+    if (hosting.hosted) res.setHeader('Strict-Transport-Security','max-age=31536000');
     const account = accounts.current(req);
     if (url.pathname === '/api/session' && req.method === 'GET') {
-      return send(res, 200, { email: account?.email || null });
+      return send(res, 200, { email: account?.email || null, inviteRequired: hosting.hosted });
     }
     if (req.method === 'POST' && ['/api/login', '/api/register', '/api/logout'].includes(url.pathname)) {
       if (url.pathname === '/api/logout') {
@@ -51,7 +79,11 @@ const server=http.createServer(async(req,res)=>{
         res.setHeader('Set-Cookie', accounts.cookie());
         return send(res, 200, { email: null });
       }
-      const session = await accounts.authenticate(url.pathname.slice(5), await body(req));
+      const input = await body(req);
+      if (hosting.hosted && url.pathname === '/api/register' && !hosting.acceptsInvite(input.inviteCode)) {
+        return send(res, 403, { error: 'Enter an invite code from the FieldWork administrator.' });
+      }
+      const session = await accounts.authenticate(url.pathname.slice(5), input);
       accounts.logout(req);
       res.setHeader('Set-Cookie', accounts.cookie(session.token));
       return send(res, 200, { email: session.email });
@@ -61,11 +93,19 @@ const server=http.createServer(async(req,res)=>{
     }
     const store = account ? accounts.workspace(account) : null;
     const refreshing = refreshingStores.has(store);
-    if(req.method==='GET'&&url.pathname==='/api/state')return send(res,200,state(store, url.searchParams.get('mode')==='demo'));
+    if(req.method==='GET'&&url.pathname==='/api/state')return send(res,200,state(store));
     if(req.method==='POST'&&url.pathname==='/api/refresh'){
       if(refreshing)return send(res,409,{error:'A refresh is already running.'});
       if(!store.sources().some(s=>s.enabled)&&!searchSource(store))return send(res,400,{error:'Enable a starter board or configure Adzuna in Sources & updates.'});
-      return send(res,200,await refresh(store));
+      if (hosting.hosted) {
+        const latest = store.runs()[0];
+        if (latest && Date.now() - Date.parse(latest.started_at) < 60_000) {
+          return send(res,429,{error:'The sources were just checked. Give them a minute, then try again.'});
+        }
+      }
+      const result = await refresh(store);
+      if (!result) return send(res, 429, { error: 'Search is busy. Try again in a moment.' });
+      return send(res, 200, result);
     }
     if(url.pathname==='/api/discovery' && ['PUT','DELETE'].includes(req.method)){
       if(refreshing)return send(res,409,{error:'Wait for the current search to finish.'});
@@ -102,7 +142,7 @@ const server=http.createServer(async(req,res)=>{
     }
     if(req.method==='POST'&&url.pathname==='/api/extract'){
       const filename=decodeURIComponent(req.headers['x-filename']||'resume.txt');
-      const text=await extractDocument(filename,await body(req,true));
+      const text=await extractUpload(filename,await body(req,true));
       if(text.length>400000)throw new Error('Extracted text is too large.');
       return send(res,200,{text,suggestions:suggestProfile(text),filename});
     }
@@ -142,7 +182,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='PUT'&&url.pathname.startsWith('/api/activity/')){
       const id=url.pathname.split('/').pop();const a=await body(req);
       if(!statuses.includes(a.status)||typeof a.notes!=='string'||a.notes.length>20000)throw new Error('Invalid application status or notes.');
-      if(![...store.jobs(),...store.jobs(true)].some(j=>j.id===id))return send(res,404,{error:'Job not found.'});
+      if(!store.jobs().some(j=>j.id===id))return send(res,404,{error:'Job not found.'});
       store.activity(id,a.status,a.notes);return send(res,200,{ok:true});
     }
     if(req.method==='POST'&&url.pathname==='/api/jobs'){
@@ -152,12 +192,12 @@ const server=http.createServer(async(req,res)=>{
       if(j.description.length>150000||j.title.length>250||j.company.length>160)throw new Error('One of the fields is too long.');
       const source={id:'manual'};
       const old=store.jobs().filter(v=>v.sourceId==='manual');
-      store.ingest(source,[...old,{...j,url:safeURL(j.url),externalId:randomUUID(),location:j.location||'Not specified',tags:tagsFor(`${j.title} ${j.description}`),year:Number(j.year)||null,season:j.season||'Not specified',degree:j.degree||'Not specified',compensation:'Not specified',workplace:'Not specified',postedAt:null,deadline:j.deadline||null}]);
+      store.ingest(source,[...old,{title:j.title,company:j.company,organization:j.organization,kind:j.kind,description:j.description,url:safeURL(j.url),externalId:randomUUID(),location:j.location||'Not specified',tags:tagsFor(`${j.title} ${j.description}`),year:Number(j.year)||null,season:j.season||'Not specified',degree:j.degree||'Not specified',compensation:'Not specified',workplace:'Not specified',postedAt:null,deadline:j.deadline||null}]);
       return send(res,201,{ok:true});
     }
     if(req.method==='GET'&&url.pathname==='/api/export'){
       res.writeHead(200,{'Content-Type':'application/json','Content-Disposition':'attachment; filename="fieldwork-backup.json"','Cache-Control':'no-store'});
-      return res.end(JSON.stringify({...state(store, false),demoActivity:store.jobs(true).filter(j=>j.status!=='new'),exportedAt:new Date().toISOString(),formatVersion:1},null,2));
+      return res.end(JSON.stringify({...state(store),exportedAt:new Date().toISOString(),formatVersion:1},null,2));
     }
     if((req.method==='GET'||req.method==='HEAD')&&files[url.pathname]){
       const file=files[url.pathname];const type=file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':file.endsWith('.svg')?'image/svg+xml':'text/html';
@@ -169,7 +209,10 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){console.error(e.message);if(!res.headersSent)send(res,e.status||400,{error:e.message||'Request failed.'});}
 });
 server.requestTimeout=120000;
-server.listen(port,'127.0.0.1',()=>console.log(`\n  Fieldwork is ready → http://localhost:${port}\n  Private local workspace. Press Ctrl+C to stop.\n`));
+server.listen(port, hosting.host, () => {
+  const address = hosting.hosted ? hosting.origin.origin : `http://localhost:${server.address().port}`;
+  console.log(`FieldWork ready at ${address}`);
+});
 async function scheduleWorkspace(store){
   const refreshing = refreshingStores.has(store);
   const schedule=store.setting('schedule',{});

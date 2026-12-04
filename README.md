@@ -1,6 +1,6 @@
 # Fieldwork
 
-A private, local research-careers website for internships and full-time roles. Internships are the default, with a separate full-time section and an editable Summer 2027 target. It is a working local application, with a SQLite database, job-board connectors, document text extraction, profile matching, and application tracking.
+An invite-only research-careers website for internships and full-time roles. Internships are the default, with a separate full-time section and an editable Summer 2027 target. It is a working local application, with a SQLite database, job-board connectors, document text extraction, profile matching, and application tracking.
 
 ## Start on Windows
 
@@ -15,20 +15,18 @@ There is no `npm install` step. The app uses Node's built-in HTTP server and SQL
 npm start
 ```
 
-For a quick look before installing Node, open **Fieldwork_Preview.html** in your browser. It is a self-contained sample-data preview. It is separate from the real app and does not run live collection. Its sample notes and profile edits are saved only in that browser and do not transfer to the real app automatically.
 
 macOS/Linux: install Node.js 24, open this folder in a terminal, run the same command, and visit localhost:3000. If port 3000 is occupied, set `PORT` to an available port before starting (PowerShell: `$env:PORT=3001; npm start`).
 
 ## Start with your profile
 
-- The optional Sample workspace uses **clearly labeled fictional sample roles**. No sample role is a verified vacancy or has an application link.
 - Open **Your profile** and review the starter skills and research areas. They reflect preliminary research context, not a reviewed CV.
 - Import one or several **PDF, DOCX, TXT, or Markdown** documents, up to 10 MB each. You can use your resume, full CV, and project descriptions.
 - Review extracted text and select suggested skills and interests. Suggestions are added to a **draft**; select **Save profile** to persist them and update rankings.
 - Add specialist skills manually using the comma-separated skills field. Known terms are recognized automatically; this version does not use a language model or train an ML model.
 - Scanned/image-only PDFs need OCR first. Password-protected PDFs and legacy `.doc` files are not supported.
 
-Fieldwork reads documents locally and saves the profile you approve. To retain extracted résumé text, select the checkbox before saving. The search provider receives job search terms only.
+FieldWork processes documents on the server you are connected to and saves the profile you approve. To retain extracted résumé text, select the checkbox before saving. The search provider receives job search terms only.
 
 ## Accounts and privacy
 
@@ -36,11 +34,10 @@ Create an account when you first open Fieldwork. The first account on an upgrade
 
 After importing a résumé, review the suggested skills and areas and save the profile. Under **Your profile**, use the optional keyword field to add job titles or skills outside the built-in list. If Adzuna is configured, the search uses those keywords and recognized skills to discover internships and full-time roles. Each account has its own profile, application tracking, source settings, and search results.
 
-This app still runs at localhost. For use over the internet it needs a hosted backend with HTTPS, production account management and persistent private storage.
 
 ## Get real listings
 
-The app starts in **Live workspace** on a fresh install. If yours opens in Sample workspace, switch to Live workspace using the top bar.
+FieldWork fetches live listings after you sign in. Use **Search now** for an on-demand refresh.
 
 1. Click **Search now**. Ten starter employer boards and Jobicy’s U.S.-eligible remote feed are installed automatically in new and existing workspaces. They require no credentials. Employer boards link to their own listings. Jobicy links open the original Jobicy listing. Its feed covers recent remote postings, and leaving the feed does not prove an opening closed.
 2. For broader U.S. discovery, request an application ID and key from [Adzuna](https://developer.adzuna.com/) and enter them once in **Sources & updates → Search across employers**. Select **Search now** again.
@@ -62,7 +59,7 @@ The **Connect Chrome** button under the search box can search a public Greenhous
 
 1. Get the repository onto the PC that runs Chrome. Open `chrome://extensions`, enable **Developer mode**, select **Load unpacked**, and choose the `chrome-extension` folder.
 2. Run FieldWork and sign in. Open a supported employer board or job posting in Chrome. Click **FieldWork Career Board Search** from the extensions menu.
-3. Use `http://localhost:3000` for a local app or paste your HTTPS forwarded address for Codespaces. Click **Find matches**.
+3. Use `http://localhost:3000` for a local app or paste your HTTPS Render or Codespaces address. Click **Find matches**.
 
 The companion sends the board address to FieldWork. FieldWork searches the employer's public feed and ranks job titles against your saved skills and research areas. Select a title to open the original job page. You can refine the list by role type or keyword. For an opening you discover on Jobright, open the employer’s application page. If it’s on Greenhouse, Lever, or Ashby, use that page’s URL in **Connect Chrome**. For other sites, use **Add a role** and enter the individual job’s details and URL. Connect Chrome does not search Jobright or LinkedIn results pages.
 
@@ -84,7 +81,7 @@ The displayed research-fit percentage is a ranking aid, not a probability of eli
 
 ## Daily collection
 
-Sources can refresh every 6, 12, or 24 hours. The default is 24 hours. A running app checks whether an update is due once a minute. After a restart, an overdue refresh runs shortly after startup. Your computer must be awake and online. This is not an already-hosted scheduled service.
+Sources can refresh every 6, 12, or 24 hours. The default is 24 hours. A running app checks whether an update is due once a minute. After a restart, an overdue refresh runs shortly after startup. Automatic checks run while the server is online. On a local installation, keep the computer awake and the app running.
 
 A complete successful employer-board fetch updates listings, preserves their first-discovered date and application notes, and marks missing entries inactive. Failed, malformed, and incomplete fetches preserve previous listings. Exact canonical URLs are deduplicated across sources; near-duplicate postings with different URLs may remain. Closed roles remain in Saved/Applications. Greenhouse's update date is deliberately not presented as an original posting date.
 
@@ -98,17 +95,24 @@ npm run refresh
 
 ## Applications and backups
 
-Click a live role title to open its application link in a new tab. For Adzuna results, the link opens the listing on Adzuna. Use the arrow on the role card to open details, save notes, and set New, Saved, Applied, Interview, Offer, Rejected, or Dismissed. Opening the original application link does not automatically mark a role Applied. Demo and real activity are separate.
+Click a live role title to open its application link in a new tab. For Adzuna results, the link opens the listing on Adzuna. Use the arrow on the role card to open details, save notes, and set New, Saved, Applied, Interview, Offer, Rejected, or Dismissed. Opening the original application link does not automatically mark a role Applied.
 
-Your complete persistent workspace is in `data/fieldwork.sqlite`. Stop the app before copying the entire `data` folder to back it up or move computers. Keep this folder private; it can contain CV text and application notes. The **Export workspace** button also produces a readable JSON export; automatic import of that JSON is not implemented in this release. The distributed ZIP contains no database or test user's personal information.
+Local account records are under `data/`. The Render deployment uses its private disk at `/var/data`. Back up the whole data directory while the service is stopped, or use a consistent disk snapshot. Keep this folder private; it can contain CV text and application notes. The **Export workspace** button also produces a readable JSON export; automatic import of that JSON is not implemented in this release. The distributed ZIP contains no database or test user's personal information.
 
-## Portfolio integration and hosting
+## Deploy from GitHub
 
-The source separates the browser interface (`public/`) from collection, matching, documents, and storage (`src/`). This makes it practical to keep the job search as an independent app and link to it from a future portfolio page or a `jobs.yourdomain.com` subdomain.
+GitHub Pages serves static sites. FieldWork needs a running Node server for accounts, document imports, and job updates. The GitHub repo includes a Render Blueprint that provides HTTPS and a persistent disk.
 
-This version intentionally listens only on your PC's loopback address and accepts local hostnames. It has no user-account system and is **not ready for public hosting**. Before deploying, add authentication, secure sessions, deployment-specific origin handling, HTTPS through the hosting platform, durable storage/backups, and an external scheduler. A public portfolio can display a sample-data demo while CV text and application history stay private. SQLite is appropriate for this single-user local version; PostgreSQL can replace the storage module when hosted concurrency or multiple users justify it.
+[Deploy FieldWork to Render](https://render.com/deploy?repo=https%3A%2F%2Fgithub.com%2FViveknagaral3611%2FFieldWork)
 
-The original proposal suggested Next.js/PostgreSQL. The first implementation uses plain JavaScript and Node/SQLite to run without package downloads or a database installation. It preserves the same functional separation and can later be migrated without changing the core collection/matching concepts.
+1. Sign in to Render and review the Blueprint before approving it. It uses a Starter web service and a 1 GB disk. The disk keeps accounts and profiles across restarts. Render displays pricing before you confirm.
+2. After a successful deployment, open the service’s HTTPS URL. In **Environment**, show the generated `FIELDWORK_INVITE_CODE` and give it only to the people you want to invite. They select **Create account** and enter the code. Keep the code out of GitHub.
+3. Sign in, upload a text-based PDF or DOCX, review the suggested skills, and save your profile. Use **Search now** to refresh listings. Keep auto-refresh enabled for regular collection.
+4. Deploy updates from the Render dashboard after reviewing changes in GitHub. You can enable automatic deployments for your own linked service.
+
+The invite code controls registration. Each account has its own profile, saved jobs, and settings. This small-group deployment has no email verification or password recovery yet. The server uses the default Render HTTPS address or the exact URL configured in `FIELDWORK_PUBLIC_ORIGIN`. Personal data and API keys belong on the private disk, never in the repository.
+
+FieldWork searches its supported career boards and feeds, then ranks roles against saved skills, research areas, and target terms. Connect an Adzuna account for keyword-based discovery across its index. The search does not automatically scrape LinkedIn, Jobright, or arbitrary websites. As with the local app, image-only PDFs need OCR and password-protected PDFs need to be unlocked first.
 
 ## Verification
 

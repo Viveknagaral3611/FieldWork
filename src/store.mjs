@@ -3,7 +3,6 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { demoJobs } from './demo.mjs';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const DEFAULT_PROFILE = { name: 'Sample researcher', headline: 'Graduate researcher · Mechanical engineering', university: '', degree: 'PhD', visa: '', targetYear: 2027, skills: ['MATLAB', 'Python', 'PIV', 'ANSYS', 'Data analysis', 'Wind tunnel', 'Instrumentation'], areas: ['Fluid mechanics', 'Aerodynamics', 'Experimental research', 'Thermal sciences'], projects: '', resumeText: '', confirmed: false };
 const BLANK_PROFILE = { ...DEFAULT_PROFILE, name: '', headline: '', university: '', degree: 'Other', visa: '', skills: [], areas: [] };
@@ -21,12 +20,12 @@ export function openStore(filename = process.env.FIELDWORK_DB || path.join(root,
   const set = (k, v) => db.prepare('INSERT INTO settings VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(k, JSON.stringify(v));
   if (!setting('profile', null)) set('profile', starterProfile ? DEFAULT_PROFILE : BLANK_PROFILE);
   if (!setting('schedule', null)) set('schedule', { enabled: true, intervalHours: 24 });
-  function jobs(demo = false) {
-    const rows = demo ? demoJobs() : db.prepare('SELECT * FROM jobs ORDER BY first_seen DESC').all().map(r => ({ ...JSON.parse(r.payload), active: Boolean(r.active), firstSeen: r.first_seen, lastSeen: r.last_seen }));
+  function jobs() {
+    const rows = db.prepare('SELECT * FROM jobs ORDER BY first_seen DESC').all().map(r => ({ ...JSON.parse(r.payload), active: Boolean(r.active), firstSeen: r.first_seen, lastSeen: r.last_seen }));
     const activity = new Map(db.prepare('SELECT * FROM activity').all().map(a => [a.job_id, a]));
     const canonical = new Map();
     for (const j of rows) {
-      const key = demo ? j.id : j.url || `${j.company.toLowerCase()}|${j.title.toLowerCase()}|${j.location.toLowerCase()}`;
+      const key = j.url || `${j.company.toLowerCase()}|${j.title.toLowerCase()}|${j.location.toLowerCase()}`;
       const old = canonical.get(key);
       if (!old) canonical.set(key, j);
       else {
@@ -51,7 +50,7 @@ export function openStore(filename = process.env.FIELDWORK_DB || path.join(root,
         const existing = db.prepare('SELECT id FROM jobs WHERE source_id=? AND external_id=?').get(source.id, externalId);
         const id = existing?.id || randomUUID();
         if (!existing) added++;
-        const payload = {...job, id, sourceId: source.id, demo: false};
+        const payload = {...job, id, sourceId: source.id};
         db.prepare(`INSERT INTO jobs VALUES (?,?,?,?,?,1,?,?) ON CONFLICT(source_id, external_id) DO UPDATE SET url=excluded.url,payload=excluded.payload,active=1,last_seen=excluded.last_seen`).run(id, source.id, externalId, job.url, JSON.stringify(payload), now, now);
       }
       // Only call ingest after a complete, validated successful fetch. Missing entries then mean closed.

@@ -49,3 +49,42 @@ function extractDocx(bytes) {
   }
   throw new Error('No main document found in DOCX.');
 }
+
+export async function extractUpload(name, bytes) {
+  if (bytes.length > 10 * 1024 * 1024) throw new Error('Please use a document smaller than 10 MB.');
+  if (!/\.(pdf|docx)$/i.test(name)) return extractDocument(name, bytes);
+  if (activeUploads >= 2) {
+    throw Object.assign(new Error('Other résumé imports are running. Try again in a moment.'), { status: 429 });
+  }
+  activeUploads++;
+  try {
+    const { Worker } = await import('node:worker_threads');
+    const worker = new Worker(new URL('./document-worker.mjs', import.meta.url), {
+      workerData: { name, bytes },
+      resourceLimits: { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 16 }
+    });
+    try {
+      return await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('This document took too long to read. Try a smaller PDF or a DOCX.')), 20_000);
+        worker.once('message', result => {
+          clearTimeout(timeout);
+          if (result.error) reject(new Error(result.error));
+          else resolve(result.text);
+        });
+        worker.once('error', () => {
+          clearTimeout(timeout);
+          reject(new Error('Could not read this document. Try saving a fresh PDF or using DOCX or text.'));
+        });
+        worker.once('exit', () => {
+          clearTimeout(timeout);
+          reject(new Error('The document reader stopped. Try a smaller PDF or a DOCX.'));
+        });
+      });
+    } finally {
+      await worker.terminate();
+    }
+  } finally {
+    activeUploads--;
+  }
+}
+let activeUploads = 0;

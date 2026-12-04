@@ -11,7 +11,7 @@ const sessionCookie = 'fieldwork_session';
 const digest = token => createHash('sha256').update(token).digest('hex');
 const baseFile = process.env.FIELDWORK_DB || fileURLToPath(new URL('../data/fieldwork.sqlite', import.meta.url));
 
-export function accountsFor(baseStore) {
+export function accountsFor(baseStore, { hosted = false } = {}) {
   const { db } = baseStore;
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
@@ -25,6 +25,7 @@ export function accountsFor(baseStore) {
   `);
   const stores = new Map();
   const attempts = new Map();
+  let activeAuthentication = 0;
   const list = () => db.prepare('SELECT id, email, use_legacy_workspace FROM accounts').all();
   function workspace(account) {
     if (account.use_legacy_workspace) return baseStore;
@@ -38,6 +39,16 @@ export function accountsFor(baseStore) {
   }
 
   async function authenticate(action, input) {
+    if (activeAuthentication >= 4) throw Object.assign(new Error('Sign-in is busy. Try again in a moment.'), { status: 429 });
+    activeAuthentication++;
+    try {
+      return await checkCredentials(action, input);
+    } finally {
+      activeAuthentication--;
+    }
+  }
+
+  async function checkCredentials(action, input) {
     const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : '';
     const password = typeof input.password === 'string' ? input.password : '';
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254 || password.length < 12 || password.length > 256) {
@@ -55,11 +66,11 @@ export function accountsFor(baseStore) {
       const salt = randomBytes(24).toString('hex');
       const key = await deriveKey(password, salt, 64);
       const id = randomUUID();
-      // Registration is local-only. The first PC account adopts the existing workspace.
+      // Only the first local account can adopt an existing desktop workspace.
       const inserted = db.prepare(`
         INSERT OR IGNORE INTO accounts
-        SELECT ?, ?, ?, ?, CASE WHEN EXISTS(SELECT 1 FROM accounts) THEN 0 ELSE 1 END
-      `).run(id, email, salt, key.toString('hex'));
+        SELECT ?, ?, ?, ?, CASE WHEN ? OR EXISTS(SELECT 1 FROM accounts) THEN 0 ELSE 1 END
+      `).run(id, email, salt, key.toString('hex'), Number(hosted));
       if (!inserted.changes) throw Object.assign(new Error('That account already exists. Sign in instead.'), { status: 409 });
       account = db.prepare('SELECT * FROM accounts WHERE id = ?').get(id);
       workspace(account);
@@ -96,7 +107,7 @@ export function accountsFor(baseStore) {
   }
 
   function cookie(token = '') {
-    return `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? sessionSeconds : 0}`;
+    return `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? sessionSeconds : 0}${hosted ? '; Secure' : ''}`;
   }
 
   return { authenticate, current, logout, cookie, list, workspace, close() {

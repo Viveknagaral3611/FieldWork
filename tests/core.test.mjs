@@ -96,8 +96,8 @@ test('same URL across boards keeps application notes and active availability',()
 test('profile and application activity survive database reopen',()=>{
   const dir=mkdtempSync(path.resolve('.test-workspace-'));
   try {
-    const file=path.join(dir,'data.sqlite');const a=openStore(file);a.set('profile',{...DEFAULT_PROFILE,name:'Persistent researcher'});a.activity('demo-1','saved','Keep this');a.close();
-    const b=openStore(file);assert.equal(b.setting('profile',{}).name,'Persistent researcher');assert.equal(b.jobs(true)[0].notes,'Keep this');b.close();
+    const file=path.join(dir,'data.sqlite');const a=openStore(file);a.set('profile',{...DEFAULT_PROFILE,name:'Persistent researcher'});a.ingest(source,[normalizeJob(raw(1),source)]);a.activity(a.jobs()[0].id,'saved','Keep this');a.close();
+    const b=openStore(file);assert.equal(b.setting('profile',{}).name,'Persistent researcher');assert.equal(b.jobs()[0].notes,'Keep this');b.close();
   }finally{rmSync(dir,{recursive:true,force:true});}
 });
 

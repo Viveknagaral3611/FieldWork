@@ -1,0 +1,22 @@
+services:
+  - type: web
+    name: fieldwork
+    runtime: node
+    plan: starter
+    buildCommand: npm test
+    startCommand: npm start
+    healthCheckPath: /healthz
+    autoDeployTrigger: off
+    disk:
+      name: fieldwork-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24.22.3"
+      - key: FIELDWORK_HOSTED
+        value: "true"
+      - key: FIELDWORK_DB
+        value: /var/data/fieldwork.sqlite
+      - key: FIELDWORK_INVITE_CODE
+        generateValue: true

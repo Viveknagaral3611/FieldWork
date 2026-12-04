@@ -56,8 +56,10 @@ export function matchJob(job, profile) {
   const jobTags = job.tags?.length ? job.tags : tagsFor(text);
   const areas = (profile.areas || []).filter(a => jobTags.includes(a));
   const total = Math.max(1, (profile.skills || []).length);
-  const score = Math.min(100, Math.round(areas.length * 17 + Math.min(35, skills.length / Math.min(total, 5) * 35)));
-  return { score, skills, areas, explanation: [...areas.map(a => `Related research: ${a}`), ...skills.map(s => `Skill mentioned: ${s}`)].slice(0, 8), gaps: (profile.skills || []).filter(s => !skills.includes(s)).slice(0, 5) };
+  const targetMatches = (profile.searchTerms || []).filter(term => hasTerm(text, term));
+  const titleBonus = targetMatches.some(term => hasTerm(job.title, term)) ? 25 : Math.min(20, targetMatches.length * 10);
+  const score = Math.min(100, Math.round(areas.length * 17 + Math.min(35, skills.length / Math.min(total, 5) * 35) + titleBonus));
+  return { score, skills, areas, explanation: [...targetMatches.map(term => `Target term: ${term}`), ...areas.map(a => `Related research: ${a}`), ...skills.map(s => `Skill mentioned: ${s}`)].slice(0, 8), gaps: (profile.skills || []).filter(s => !skills.includes(s)).slice(0, 5) };
 }
 export function suggestProfile(text) {
   return { skills: SKILLS.filter(s => hasTerm(text, s)), areas: tagsFor(text), words: text.split(/\s+/).length };

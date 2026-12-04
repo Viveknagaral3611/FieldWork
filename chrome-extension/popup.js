@@ -34,9 +34,9 @@ form.addEventListener('submit', async event => {
   try {
     const target = new URL(workspace.value);
     const local = ['http:', 'https:'].includes(target.protocol) && ['localhost', '127.0.0.1'].includes(target.hostname);
-    const codespaces = target.protocol === 'https:' && target.hostname.endsWith('.app.github.dev');
-    if (!(local || codespaces) || target.username || target.password) {
-      statusLine.textContent = 'Enter your local FieldWork address or its HTTPS Codespaces forwarded URL.';
+    const hosted = target.protocol === 'https:' && ['.app.github.dev', '.onrender.com'].some(suffix => target.hostname.endsWith(suffix));
+    if (!(local || hosted) || target.username || target.password) {
+      statusLine.textContent = 'Enter your local FieldWork address or its HTTPS Render or Codespaces address.';
       return;
     }
     await chrome.storage.local.set({ workspace: target.origin });

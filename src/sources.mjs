@@ -157,7 +157,24 @@ async function fetchJobicy(source, fetcher) {
   return jobs;
 }
 
-export async function fetchSource(source, fetcher = fetch) {
+const starterCache = new Map();
+export function fetchSource(source, fetcher = fetch) {
+  if (!source.starter || fetcher !== fetch || source.provider === 'jobicy') return fetchListings(source, fetcher);
+  const key = source.provider + ':' + source.slug;
+  const cached = starterCache.get(key);
+  if (cached && cached.until > Date.now()) return cached.result;
+  const entry = {
+    until: Date.now() + 15 * 60_000,
+    result: fetchListings(source, fetcher).catch(error => {
+      entry.until = Date.now() + 60_000;
+      throw error;
+    })
+  };
+  starterCache.set(key, entry);
+  return entry.result;
+}
+
+async function fetchListings(source, fetcher) {
   if (source.provider === 'jobicy') return fetchJobicy(source, fetcher);
   if (source.provider === 'adzuna') return fetchAdzuna(source, fetcher);
   const token = encodeURIComponent(source.slug);
