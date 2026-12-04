@@ -11,7 +11,7 @@ const sessionCookie = 'fieldwork_session';
 const digest = token => createHash('sha256').update(token).digest('hex');
 const baseFile = process.env.FIELDWORK_DB || fileURLToPath(new URL('../data/fieldwork.sqlite', import.meta.url));
 
-export function accountsFor(baseStore, { hosted = false } = {}) {
+export function accountsFor(baseStore, { hosted = false, codespacesOrigin } = {}) {
   const { db } = baseStore;
   db.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
@@ -107,7 +107,8 @@ export function accountsFor(baseStore, { hosted = false } = {}) {
   }
 
   function cookie(token = '') {
-    return `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? sessionSeconds : 0}${hosted ? '; Secure' : ''}`;
+    const secure = hosted || codespacesOrigin;
+    return `${sessionCookie}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${token ? sessionSeconds : 0}${secure ? '; Secure' : ''}`;
   }
 
   return { authenticate, current, logout, cookie, list, workspace, close() {

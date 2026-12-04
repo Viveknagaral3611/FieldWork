@@ -6,9 +6,21 @@ function digest(value) {
   return createHash('sha256').update(value).digest();
 }
 
+function codespacesOrigin(env) {
+  const name = env.CODESPACE_NAME || '';
+  const domain = env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || '';
+  const port = Number(env.PORT || 3000);
+  if (env.CODESPACES !== 'true' || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(name) ||
+      !/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(domain) ||
+      !Number.isInteger(port) || port < 1 || port > 65535) return undefined;
+  const label = `${name}-${port}`;
+  if (label.length > 63) return undefined;
+  return new URL(`https://${label}.${domain}`);
+}
+
 export function hostingConfig(env = process.env) {
   const hosted = env.FIELDWORK_HOSTED === 'true' || env.RENDER === 'true';
-  if (!hosted) return { hosted, host: '127.0.0.1' };
+  if (!hosted) return { hosted, host: '127.0.0.1', codespacesOrigin: codespacesOrigin(env) };
 
   const origin = new URL(env.FIELDWORK_PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL || '');
   if (origin.protocol !== 'https:' || origin.username || origin.password ||

@@ -1,26 +1,35 @@
 # Fieldwork
 
-An invite-only research-careers website for internships and full-time roles. Internships are the default, with a separate full-time section and an editable Summer 2027 target. It is a working local application, with a SQLite database, job-board connectors, document text extraction, profile matching, and application tracking.
+FieldWork finds research internships and full-time roles from supported job boards. Import your CV to personalize rankings, then track applications in your own workspace.
 
-## Start on Windows
+## Run your own copy in a browser
 
-1. Install **Node.js 24 LTS** from [nodejs.org](https://nodejs.org/). Restart your terminal after installation if needed.
-2. Extract the entire ZIP into a permanent folder, for example `D:\Projects\Fieldwork`.
-3. Double-click **start-windows.bat**.
-4. Open **http://localhost:3000** in your browser. Keep the command window open while using the app and for automatic collection.
+[Open FieldWork in GitHub Codespaces](https://codespaces.new/Viveknagaral3611/FieldWork?quickstart=1)
 
-There is no `npm install` step. The app uses Node's built-in HTTP server and SQLite; its PDF reader is bundled with its license. You can alternatively open a terminal in this folder and run:
+1. Sign in to your personal GitHub account and create or resume a Codespace. Choose the 2-core machine if GitHub shows a choice. The app starts automatically with Node.js 24.
+2. In **Ports**, find **FieldWork (3000)** and use **Open in Browser**. Keep the port visibility **Private**.
+3. Create a FieldWork account on that page. Import your CV under **Your profile**, review the suggestions, select **Save profile**, then click **Search now** for live listings.
+4. Stop the Codespace from [Your codespaces](https://github.com/codespaces) when finished. Resume the same one to keep your profile, account, and saved jobs. Deleting it also deletes its local database, so download a copy of the `data` folder first if you need a backup.
+
+Each person can use this public repository with their own Codespace. Fork it only if you want to maintain your own version of the code. GitHub Free personal accounts include 120 core-hours and 15 GB-month of Codespaces storage per month. Without a payment method, GitHub blocks additional use when the quota runs out. Job updates run while the Codespace is active. [GitHub Codespaces billing](https://docs.github.com/en/billing/concepts/product-billing/github-codespaces)
+
+For a Codespace created before this setup was added, pull the latest changes and run **Codespaces: Rebuild Container** from the Command Palette. This keeps files in the workspace.
+
+## Run locally
+
+Install **Node.js 24 LTS** and Git, then run these commands in a terminal:
 
 ```sh
+git clone https://github.com/Viveknagaral3611/FieldWork.git
+cd FieldWork
 npm start
 ```
 
-
-macOS/Linux: install Node.js 24, open this folder in a terminal, run the same command, and visit localhost:3000. If port 3000 is occupied, set `PORT` to an available port before starting (PowerShell: `$env:PORT=3001; npm start`).
+Open **http://localhost:3000**. On Windows, you can also double-click **start-windows.bat** after cloning. The app uses Node's built-in HTTP server and SQLite, with a bundled PDF reader. Keep the app open for automatic collection. If port 3000 is occupied, set `PORT` before starting (PowerShell example `$env:PORT=3001; npm start`).
 
 ## Start with your profile
 
-- Open **Your profile** and review the starter skills and research areas. They reflect preliminary research context, not a reviewed CV.
+- Open **Your profile** to add your skills and research areas.
 - Import one or several **PDF, DOCX, TXT, or Markdown** documents, up to 10 MB each. You can use your resume, full CV, and project descriptions.
 - Review extracted text and select suggested skills and interests. Suggestions are added to a **draft**; select **Save profile** to persist them and update rankings.
 - Add specialist skills manually using the comma-separated skills field. Known terms are recognized automatically; this version does not use a language model or train an ML model.
@@ -47,7 +56,7 @@ Adzuna results can include universities and national labs when indexed. The feed
 
 Optional employer boards can still be added under **Sources & updates**. You can also add individual postings from sources outside this coverage. The Organizations page provides research targets, not assertions of current vacancies or F-1 acceptance. If a posting does not identify its employment type, it appears under **Roles to classify**.
 
-To upgrade from the first version, stop the app, extract the new ZIP, and copy your existing `data` folder into the newly extracted `fieldwork` folder before starting it. Your profile, application notes, and any connected boards carry over.
+To update a cloned copy, stop the app, run `git pull --ff-only`, and start it again. Your profile, application notes, and connected boards stay in your `data` folder. If upgrading from a ZIP installation, copy its `data` folder into the clone before starting.
 
 ## Search the public web
 
@@ -99,7 +108,7 @@ Click a live role title to open its application link in a new tab. For Adzuna re
 
 Local account records are under `data/`. The Render deployment uses its private disk at `/var/data`. Back up the whole data directory while the service is stopped, or use a consistent disk snapshot. Keep this folder private; it can contain CV text and application notes. The **Export workspace** button also produces a readable JSON export; automatic import of that JSON is not implemented in this release. The distributed ZIP contains no database or test user's personal information.
 
-## Deploy from GitHub
+## Optional paid hosting for a shared link
 
 GitHub Pages serves static sites. FieldWork needs a running Node server for accounts, document imports, and job updates. The GitHub repo includes a Render Blueprint that provides HTTPS and a persistent disk.
 

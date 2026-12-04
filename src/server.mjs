@@ -12,7 +12,7 @@ import { extractUpload } from './documents.mjs';
 import { hostingConfig } from './hosting.mjs';
 import { accountsFor } from './accounts.mjs';
 const hosting = hostingConfig();
-if (hosting.hosted) process.umask(0o077);
+if (hosting.hosted || hosting.codespacesOrigin) process.umask(0o077);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const baseStore = openStore(undefined, { starterProfile: false });
 installStarterBoards(baseStore);
@@ -58,14 +58,19 @@ const server=http.createServer(async(req,res)=>{
       return send(res, 200, { ok: true });
     }
     const host = req.headers.host || '';
+    const codespacesHost = host === hosting.codespacesOrigin?.host;
     const allowedHost = hosting.hosted
       ? host === hosting.origin.host
-      : /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
+      : codespacesHost || /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
     if (!allowedHost) return send(res,403,{error:'This address does not match the configured FieldWork host.'});
-    const origin = hosting.hosted ? hosting.origin.origin : `http://${host}`;
+    const origin = hosting.origin?.origin || (codespacesHost ? hosting.codespacesOrigin.origin : `http://${host}`);
     const url = new URL(req.url, origin);
     const mutating = !['GET','HEAD'].includes(req.method);
-    if (mutating && (hosting.hosted || req.headers.origin) && req.headers.origin !== origin) {
+    const browserOrigin = req.headers.origin;
+    // The Codespaces proxy can forward the browser's HTTPS origin to a loopback Host.
+    const allowedOrigin = browserOrigin === origin ||
+      (browserOrigin && browserOrigin === hosting.codespacesOrigin?.origin);
+    if (mutating && (hosting.hosted || codespacesHost || browserOrigin) && !allowedOrigin) {
       return send(res,403,{error:'Open FieldWork from its configured address and try again.'});
     }
     if (hosting.hosted) res.setHeader('Strict-Transport-Security','max-age=31536000');
@@ -210,7 +215,7 @@ const server=http.createServer(async(req,res)=>{
 });
 server.requestTimeout=120000;
 server.listen(port, hosting.host, () => {
-  const address = hosting.hosted ? hosting.origin.origin : `http://localhost:${server.address().port}`;
+  const address = hosting.origin?.origin || hosting.codespacesOrigin?.origin || `http://localhost:${server.address().port}`;
   console.log(`FieldWork ready at ${address}`);
 });
 async function scheduleWorkspace(store){

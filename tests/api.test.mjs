@@ -8,7 +8,10 @@ import path from 'node:path';
 
 // Providers inject hosted runtime variables at build time too.
 const testEnv = { ...process.env };
-for (const key of ['RENDER','RENDER_EXTERNAL_URL','FIELDWORK_HOSTED','FIELDWORK_PUBLIC_ORIGIN','FIELDWORK_INVITE_CODE']) delete testEnv[key];
+for (const key of [
+  'RENDER', 'RENDER_EXTERNAL_URL', 'FIELDWORK_HOSTED', 'FIELDWORK_PUBLIC_ORIGIN', 'FIELDWORK_INVITE_CODE',
+  'CODESPACES', 'CODESPACE_NAME', 'GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN'
+]) delete testEnv[key];
 
 test('local API persists profile, notes, manual jobs, source controls and protects private routes', async () => {
   const port=32000+Math.floor(Math.random()*10000);
@@ -152,5 +155,68 @@ test('hosted accounts require invitations, keep CV profiles private, and survive
   } finally {
     await stop();
     rmSync(dir,{recursive:true,force:true});
+  }
+});
+
+test('Codespaces supports sign-in and PDF import through its own HTTPS port', async () => {
+  const port = 42000 + Math.floor(Math.random() * 10000);
+  const host = `test-codespace-${port}.app.github.dev`;
+  const origin = `https://${host}`;
+  const child = spawn(process.execPath, ['src/server.mjs'], {
+    cwd: new URL('..', import.meta.url),
+    env: {
+      ...testEnv, PORT: String(port), FIELDWORK_DB: ':memory:',
+      CODESPACES: 'true', CODESPACE_NAME: 'test-codespace',
+      GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN: 'app.github.dev'
+    },
+    stdio: ['ignore', 'pipe', 'pipe']
+  });
+  const timeout = setTimeout(() => child.kill(), 20000);
+  timeout.unref();
+  const ready = new Promise((resolve, reject) => {
+    child.stdout.on('data', chunk => {
+      if (chunk.toString().includes(`ready at ${origin}`)) resolve();
+    });
+    child.once('error', reject);
+    child.once('exit', code => reject(new Error(`Codespaces server exited: ${code}`)));
+  });
+  function post(route, body, headers) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({
+        host: '127.0.0.1', port, path: route, method: 'POST',
+        headers: { Host: host, Origin: origin, ...headers }
+      }, res => {
+        const parts = [];
+        res.on('data', chunk => parts.push(chunk));
+        res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(parts) }));
+      });
+      req.on('error', reject);
+      req.end(body);
+    });
+  }
+  try {
+    await ready;
+    const credentials = JSON.stringify({ email: 'codespace@example.org', password: 'Test-Codespace-Password' });
+    const otherHost = `other-codespace-${port}.app.github.dev`;
+    assert.equal((await post('/api/register', credentials, { Host: otherHost })).status, 403);
+    assert.equal((await post('/api/register', credentials, { Origin: `https://${otherHost}` })).status, 403);
+    assert.equal((await post('/api/register', credentials, { Origin: '' })).status, 403);
+    assert.equal((await post('/api/register', credentials)).status, 200);
+    const login = await post('/api/login', credentials, { Host: `localhost:${port}` });
+    assert.equal(login.status, 200);
+    assert.match(login.headers['set-cookie'][0], /HttpOnly.*SameSite=Strict.*Secure/);
+    const pdf = readFileSync(new URL('fixtures/cv.pdf', import.meta.url));
+    const extracted = await post('/api/extract', pdf, {
+      Cookie: login.headers['set-cookie'][0].split(';')[0], 'X-Filename': 'cv.pdf'
+    });
+    assert.equal(extracted.status, 200);
+    assert.ok(JSON.parse(extracted.body).suggestions.skills.includes('MATLAB'));
+  } finally {
+    clearTimeout(timeout);
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, 'exit');
+      child.kill();
+      await exited;
+    }
   }
 });
